@@ -1,0 +1,9 @@
+.nenv
+venv
+.env
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+node_modules
+test_hr.db

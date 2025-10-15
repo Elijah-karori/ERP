@@ -1,0 +1,596 @@
+from sqlalchemy.orm import Session
+from sqlalchemy import and_, func
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import List, Dict, Optional
+import logging
+
+from app.models.hr import (
+    EmployeeProfile, RateCard, Payout, Complaint, AttendanceRecord,
+    EngagementType, PaymentStatus, ComplaintSeverity
+)
+from app.models.project import Task, TaskStatus
+from app.models.user import User
+
+logger = logging.getLogger(__name__)
+
+
+class HRService:
+    """HR and Payroll Service"""
+    
+    # Adjustment thresholds
+    ATTENDANCE_PENALTY_THRESHOLD = 80.0  # Below 80% attendance
+    QUALITY_BONUS_THRESHOLD = 4.5        # Above 4.5 rating
+    ON_TIME_BONUS_THRESHOLD = 90.0       # Above 90% on-time completion
+    
+    @staticmethod
+    def create_employee_profile(
+        db: Session,
+        user_id: int,
+        employee_code: str,
+        engagement_type: EngagementType,
+        hire_date: date,
+        **kwargs
+    ) -> EmployeeProfile:
+        """Create employee profile"""
+        
+        # Check if profile already exists
+        existing = db.query(EmployeeProfile).filter(
+            EmployeeProfile.user_id == user_id
+        ).first()
+        
+        if existing:
+            raise ValueError(f"Employee profile already exists for user {user_id}")
+        
+        # Check if employee code is unique
+        code_exists = db.query(EmployeeProfile).filter(
+            EmployeeProfile.employee_code == employee_code
+        ).first()
+        
+        if code_exists:
+            raise ValueError(f"Employee code {employee_code} already exists")
+        
+        profile = EmployeeProfile(
+            user_id=user_id,
+            employee_code=employee_code,
+            engagement_type=engagement_type,
+            hire_date=hire_date,
+            **kwargs
+        )
+        
+        db.add(profile)
+        db.commit()
+        db.refresh(profile)
+        
+        logger.info(f"✓ Created employee profile: {employee_code}")
+        return profile
+    
+    @staticmethod
+    def create_rate_card(
+        db: Session,
+        employee_id: int,
+        engagement_type: EngagementType,
+        base_rate: Decimal,
+        rate_unit: str,
+        valid_from: date,
+        **kwargs
+    ) -> RateCard:
+        """Create rate card for employee"""
+        
+        # Deactivate previous rate cards
+        db.query(RateCard).filter(
+            RateCard.employee_id == employee_id,
+            RateCard.is_active == True
+        ).update({"is_active": False})
+        
+        rate_card = RateCard(
+            employee_id=employee_id,
+            engagement_type=engagement_type,
+            base_rate=base_rate,
+            rate_unit=rate_unit,
+            valid_from=valid_from,
+            **kwargs
+        )
+        
+        db.add(rate_card)
+        db.commit()
+        db.refresh(rate_card)
+        
+        logger.info(f"✓ Created rate card for employee {employee_id}: {base_rate} {rate_unit}")
+        return rate_card
+    
+    @staticmethod
+    def calculate_payout(
+        db: Session,
+        employee_id: int,
+        period_start: date,
+        period_end: date,
+        task_id: Optional[int] = None
+    ) -> Payout:
+        """
+        Calculate payout with all adjustments.
+        
+        Calculation steps:
+        1. Get base rate from rate card
+        2. Calculate based on engagement type
+        3. Apply attendance adjustment
+        4. Apply quality bonus
+        5. Apply complaint deduction
+        6. Apply on-time bonus
+        7. Apply certification bonus
+        8. Calculate tax and deductions
+        9. Calculate gross and net
+        """
+        
+        # Get employee profile
+        profile = db.query(EmployeeProfile).filter(
+            EmployeeProfile.user_id == employee_id
+        ).first()
+        
+        if not profile:
+            raise ValueError(f"Employee profile not found for user {employee_id}")
+        
+        # Get active rate card
+        rate_card = db.query(RateCard).filter(
+            and_(
+                RateCard.employee_id == employee_id,
+                RateCard.is_active == True,
+                RateCard.valid_from <= period_end
+            )
+        ).order_by(RateCard.valid_from.desc()).first()
+        
+        if not rate_card:
+            raise ValueError(f"No active rate card found for employee {employee_id}")
+        
+        # Initialize payout
+        payout = Payout(
+            employee_id=employee_id,
+            period_start=period_start,
+            period_end=period_end,
+            base_amount=Decimal('0'),
+            gross_amount=Decimal('0'),
+            net_amount=Decimal('0')
+        )
+        
+        # STEP 1: Calculate base amount based on engagement type
+        if profile.engagement_type == EngagementType.FULL_TIME:
+            # Monthly salary
+            payout.base_amount = rate_card.base_rate
+            
+        elif profile.engagement_type == EngagementType.TASK_BASED:
+            # Count completed tasks in period
+            if task_id:
+                # Single task payout
+                task = db.query(Task).filter(Task.id == task_id).first()
+                if task and task.status == TaskStatus.COMPLETED:
+                    payout.tasks_completed = 1
+            else:
+                # All tasks in period
+                tasks = db.query(Task).filter(
+                    and_(
+                        Task.technician_id == employee_id,
+                        Task.status == TaskStatus.COMPLETED,
+                        Task.completed_at >= period_start,
+                        Task.completed_at <= period_end
+                    )
+                ).all()
+                payout.tasks_completed = len(tasks)
+            
+            # Base = rate * tasks * skill multiplier
+            payout.base_amount = (
+                rate_card.base_rate * 
+                payout.tasks_completed * 
+                rate_card.skill_multiplier
+            )
+            
+        elif profile.engagement_type == EngagementType.SERVICE_BASED:
+            # Similar to task-based but with service requests
+            payout.tasks_completed = db.query(Task).filter(
+                and_(
+                    Task.technician_id == employee_id,
+                    Task.status == TaskStatus.COMPLETED,
+                    Task.completed_at >= period_start,
+                    Task.completed_at <= period_end
+                )
+            ).count()
+            
+            payout.base_amount = (
+                rate_card.base_rate * 
+                payout.tasks_completed * 
+                rate_card.skill_multiplier
+            )
+            
+        elif profile.engagement_type == EngagementType.CONTRACT:
+            # Project-based or fixed term
+            payout.base_amount = rate_card.base_rate
+            
+        elif profile.engagement_type == EngagementType.HYBRID:
+            # Base salary + task bonuses
+            base_salary = rate_card.base_rate
+            
+            tasks = db.query(Task).filter(
+                and_(
+                    Task.technician_id == employee_id,
+                    Task.status == TaskStatus.COMPLETED,
+                    Task.completed_at >= period_start,
+                    Task.completed_at <= period_end
+                )
+            ).all()
+            
+            payout.tasks_completed = len(tasks)
+            task_bonus = payout.tasks_completed * 500  # KSh 500 per task
+            
+            payout.base_amount = base_salary + Decimal(task_bonus)
+        
+        # STEP 2: Calculate attendance adjustment
+        attendance_rate = HRService._calculate_attendance_rate(
+            db, employee_id, period_start, period_end
+        )
+        profile.attendance_rate = attendance_rate
+        
+        if attendance_rate < HRService.ATTENDANCE_PENALTY_THRESHOLD:
+            # Penalty: -10% for every 10% below threshold
+            penalty_pct = (HRService.ATTENDANCE_PENALTY_THRESHOLD - attendance_rate) / 10
+            payout.attendance_adjustment = -(payout.base_amount * Decimal(penalty_pct) / 100)
+            logger.info(f"Attendance penalty: {payout.attendance_adjustment} (rate: {attendance_rate}%)")
+        
+        # STEP 3: Quality bonus
+        if profile.quality_rating >= HRService.QUALITY_BONUS_THRESHOLD:
+            # Bonus: +15% for high quality
+            payout.quality_bonus = payout.base_amount * Decimal('0.15')
+            logger.info(f"Quality bonus: {payout.quality_bonus} (rating: {profile.quality_rating})")
+        
+        # STEP 4: Complaint deduction
+        complaints = db.query(Complaint).filter(
+            and_(
+                Complaint.employee_id == employee_id,
+                Complaint.is_valid == True,
+                Complaint.reported_at >= period_start,
+                Complaint.reported_at <= period_end,
+                Complaint.applied_to_payout_id == None  # Not yet applied
+            )
+        ).all()
+        
+        total_complaint_deduction = Decimal('0')
+        for complaint in complaints:
+            if complaint.severity == ComplaintSeverity.LOW:
+                deduction = payout.base_amount * Decimal('0.02')  # 2%
+            elif complaint.severity == ComplaintSeverity.MEDIUM:
+                deduction = payout.base_amount * Decimal('0.05')  # 5%
+            elif complaint.severity == ComplaintSeverity.HIGH:
+                deduction = payout.base_amount * Decimal('0.10')  # 10%
+            else:  # CRITICAL
+                deduction = payout.base_amount * Decimal('0.20')  # 20%
+            
+            total_complaint_deduction += deduction
+            complaint.deduction_amount = deduction
+        
+        payout.complaint_deduction = total_complaint_deduction
+        profile.complaint_count = len(complaints)
+        
+        # STEP 5: On-time bonus
+        on_time_rate = HRService._calculate_on_time_rate(
+            db, employee_id, period_start, period_end
+        )
+        
+        if on_time_rate >= HRService.ON_TIME_BONUS_THRESHOLD:
+            # Bonus: +5% for high on-time rate
+            payout.on_time_bonus = payout.base_amount * Decimal('0.05')
+            logger.info(f"On-time bonus: {payout.on_time_bonus} (rate: {on_time_rate}%)")
+        
+        # STEP 6: Certification bonus
+        if profile.certification_level:
+            payout.certification_bonus = rate_card.certification_bonus
+        
+        # STEP 7: Calculate gross amount
+        payout.gross_amount = (
+            payout.base_amount +
+            payout.attendance_adjustment +  # Can be negative
+            payout.quality_bonus +
+            payout.on_time_bonus +
+            payout.certification_bonus +
+            payout.overtime_pay +
+            payout.other_adjustments -
+            payout.complaint_deduction
+        )
+        
+        # STEP 8: Calculate deductions
+        payout.tax_deduction = payout.gross_amount * (rate_card.tax_rate / 100)
+        payout.insurance_deduction = rate_card.insurance_deduction
+        
+        # STEP 9: Calculate net amount
+        payout.net_amount = (
+            payout.gross_amount -
+            payout.tax_deduction -
+            payout.insurance_deduction -
+            payout.advances_deduction
+        )
+        
+        # Save payout
+        db.add(payout)
+        db.flush()
+        
+        # Link complaints to this payout
+        for complaint in complaints:
+            complaint.applied_to_payout_id = payout.id
+        
+        db.commit()
+        db.refresh(payout)
+        
+        logger.info(f"✓ Payout calculated: Employee {employee_id}, Net: KSh {payout.net_amount}")
+        return payout
+    
+    @staticmethod
+    def _calculate_attendance_rate(
+        db: Session, 
+        employee_id: int, 
+        period_start: date, 
+        period_end: date
+    ) -> float:
+        """Calculate attendance rate for period"""
+        
+        # Count working days (exclude weekends)
+        total_days = (period_end - period_start).days + 1
+        working_days = 0
+        current = period_start
+        
+        while current <= period_end:
+            if current.weekday() < 5:  # Monday = 0, Friday = 4
+                working_days += 1
+            current += timedelta(days=1)
+        
+        if working_days == 0:
+            return 100.0
+        
+        # Count present days
+        present_days = db.query(AttendanceRecord).filter(
+            and_(
+                AttendanceRecord.employee_id == employee_id,
+                AttendanceRecord.date >= period_start,
+                AttendanceRecord.date <= period_end,
+                AttendanceRecord.status.in_(['present', 'half_day'])
+            )
+        ).count()
+        
+        # Count half days as 0.5
+        half_days = db.query(AttendanceRecord).filter(
+            and_(
+                AttendanceRecord.employee_id == employee_id,
+                AttendanceRecord.date >= period_start,
+                AttendanceRecord.date <= period_end,
+                AttendanceRecord.status == 'half_day'
+            )
+        ).count()
+        
+        effective_present = present_days - (half_days * 0.5)
+        attendance_rate = (effective_present / working_days) * 100
+        
+        return round(attendance_rate, 2)
+    
+    @staticmethod
+    def _calculate_on_time_rate(
+        db: Session,
+        employee_id: int,
+        period_start: date,
+        period_end: date
+    ) -> float:
+        """Calculate on-time completion rate"""
+        
+        tasks = db.query(Task).filter(
+            and_(
+                Task.technician_id == employee_id,
+                Task.status == TaskStatus.COMPLETED,
+                Task.completed_at >= period_start,
+                Task.completed_at <= period_end
+            )
+        ).all()
+        
+        if not tasks:
+            return 100.0
+        
+        on_time_count = sum(
+            1 for task in tasks
+            if task.scheduled_date and task.completed_at and
+            task.completed_at.date() <= task.scheduled_date
+        )
+        
+        return (on_time_count / len(tasks)) * 100
+    
+    @staticmethod
+    def approve_payout(
+        db: Session,
+        payout_id: int,
+        approver_id: int
+    ) -> Payout:
+        """Approve payout for payment"""
+        
+        payout = db.query(Payout).filter(Payout.id == payout_id).first()
+        if not payout:
+            raise ValueError(f"Payout {payout_id} not found")
+        
+        if payout.status != PaymentStatus.PENDING:
+            raise ValueError(f"Payout is not pending (current status: {payout.status})")
+        
+        payout.status = PaymentStatus.APPROVED
+        payout.approved_by = approver_id
+        payout.approved_at = datetime.utcnow()
+        
+        db.commit()
+        db.refresh(payout)
+        
+        logger.info(f"✓ Payout {payout_id} approved by user {approver_id}")
+        return payout
+    
+    @staticmethod
+    def mark_payout_paid(
+        db: Session,
+        payout_id: int,
+        payment_method: str,
+        payment_reference: str
+    ) -> Payout:
+        """Mark payout as paid"""
+        
+        payout = db.query(Payout).filter(Payout.id == payout_id).first()
+        if not payout:
+            raise ValueError(f"Payout {payout_id} not found")
+        
+        if payout.status != PaymentStatus.APPROVED:
+            raise ValueError("Payout must be approved before payment")
+        
+        payout.status = PaymentStatus.PAID
+        payout.paid_at = datetime.utcnow()
+        payout.payment_method = payment_method
+        payout.payment_reference = payment_reference
+        
+        db.commit()
+        db.refresh(payout)
+        
+        logger.info(f"✓ Payout {payout_id} marked as paid: {payment_method} - {payment_reference}")
+        return payout
+    
+    @staticmethod
+    def record_complaint(
+        db: Session,
+        employee_id: int,
+        complaint_type: str,
+        description: str,
+        severity: ComplaintSeverity = ComplaintSeverity.MEDIUM,
+        task_id: Optional[int] = None,
+        customer_name: Optional[str] = None,
+        customer_phone: Optional[str] = None
+    ) -> Complaint:
+        """Record customer complaint"""
+        
+        complaint = Complaint(
+            employee_id=employee_id,
+            task_id=task_id,
+            complaint_type=complaint_type,
+            severity=severity,
+            description=description,
+            customer_name=customer_name,
+            customer_phone=customer_phone
+        )
+        
+        db.add(complaint)
+        db.commit()
+        db.refresh(complaint)
+        
+        logger.info(f"✓ Complaint recorded against employee {employee_id}: {complaint_type}")
+        return complaint
+    
+    @staticmethod
+    def investigate_complaint(
+        db: Session,
+        complaint_id: int,
+        investigator_id: int,
+        is_valid: bool,
+        investigation_notes: str,
+        resolution: Optional[str] = None
+    ) -> Complaint:
+        """Investigate and resolve complaint"""
+        
+        complaint = db.query(Complaint).filter(Complaint.id == complaint_id).first()
+        if not complaint:
+            raise ValueError(f"Complaint {complaint_id} not found")
+        
+        complaint.is_valid = is_valid
+        complaint.investigated_by = investigator_id
+        complaint.investigation_notes = investigation_notes
+        complaint.resolution = resolution
+        complaint.resolved_at = datetime.utcnow()
+        
+        db.commit()
+        db.refresh(complaint)
+        
+        logger.info(f"✓ Complaint {complaint_id} investigated: valid={is_valid}")
+        return complaint
+    
+    @staticmethod
+    def record_attendance(
+        db: Session,
+        employee_id: int,
+        date: date,
+        status: str,
+        check_in: Optional[datetime] = None,
+        check_out: Optional[datetime] = None,
+        check_in_location: Optional[str] = None,
+        check_out_location: Optional[str] = None
+    ) -> AttendanceRecord:
+        """Record daily attendance"""
+        
+        # Check if record already exists
+        existing = db.query(AttendanceRecord).filter(
+            and_(
+                AttendanceRecord.employee_id == employee_id,
+                AttendanceRecord.date == date
+            )
+        ).first()
+        
+        if existing:
+            # Update existing record
+            existing.status = status
+            if check_in:
+                existing.check_in = check_in
+            if check_out:
+                existing.check_out = check_out
+            if check_in_location:
+                existing.check_in_location = check_in_location
+            if check_out_location:
+                existing.check_out_location = check_out_location
+            
+            # Calculate hours worked
+            if existing.check_in and existing.check_out:
+                hours = (existing.check_out - existing.check_in).total_seconds() / 3600
+                existing.hours_worked = Decimal(str(round(hours, 2)))
+            
+            db.commit()
+            db.refresh(existing)
+            return existing
+        
+        # Create new record
+        record = AttendanceRecord(
+            employee_id=employee_id,
+            date=date,
+            status=status,
+            check_in=check_in,
+            check_out=check_out,
+            check_in_location=check_in_location,
+            check_out_location=check_out_location
+        )
+        
+        # Calculate hours worked
+        if check_in and check_out:
+            hours = (check_out - check_in).total_seconds() / 3600
+            record.hours_worked = Decimal(str(round(hours, 2)))
+        
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        
+        logger.info(f"✓ Attendance recorded: Employee {employee_id}, Date {date}, Status {status}")
+        return record
+    
+    @staticmethod
+    def get_pending_payouts(db: Session, limit: int = 50) -> List[Payout]:
+        """Get all pending payouts"""
+        return db.query(Payout).filter(
+            Payout.status == PaymentStatus.PENDING
+        ).order_by(Payout.created_at.desc()).limit(limit).all()
+    
+    @staticmethod
+    def get_employee_payouts(
+        db: Session,
+        employee_id: int,
+        limit: int = 10
+    ) -> List[Payout]:
+        """Get payout history for employee"""
+        return db.query(Payout).filter(
+            Payout.employee_id == employee_id
+        ).order_by(Payout.period_end.desc()).limit(limit).all()
+    
+    @staticmethod
+    def get_pending_complaints(db: Session, limit: int = 50) -> List[Complaint]:
+        """Get complaints pending investigation"""
+        return db.query(Complaint).filter(
+            Complaint.is_valid == None
+        ).order_by(Complaint.reported_at.desc()).limit(limit).all()
