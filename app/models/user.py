@@ -37,17 +37,37 @@ class User(Base):
     leads_assigned = relationship("Lead", back_populates="assigned_user")
     employee_profile = relationship("EmployeeProfile", back_populates="user", uselist=False,cascade="all, delete-orphan")
 
+# association tables
+# association tables
+role_permissions = Table(
+    'role_permissions',
+    Base.metadata,
+    Column('role_id', Integer, ForeignKey('roles.id', ondelete='CASCADE')),
+    Column('permission_id', Integer, ForeignKey('permissions.id', ondelete='CASCADE')),
+)
+
 class Role(Base):
     __tablename__ = "roles"
     
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, unique=True, nullable=False, index=True)
     description = Column(String, nullable=True)
-    permissions = Column(JSON, default=list)  # List of permission strings
+    #permissions = Column(JSON, default=list)  # List of permission strings
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     
+     # ✅ Proper relationship with permissions
+    permissions = relationship( "Permission", secondary=role_permissions, back_populates="roles")
+
     # Relationships
     users = relationship("User", secondary=user_roles, back_populates="roles")
     employee_profile = relationship("EmployeeProfile", back_populates="role", uselist=False)
 
     #employee_profile = relationship("EmployeeProfile", back_populates="user", uselist=False)
+
+
+class Permission(Base):
+    __tablename__ = 'permissions'
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, unique=True, index=True, nullable=False)
+    description = Column(String, nullable=True)
+    roles = relationship('Role', secondary=role_permissions, back_populates='permissions')

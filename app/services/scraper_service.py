@@ -11,6 +11,27 @@ logger = logging.getLogger(__name__)
 
 class ScraperService:
     """Service to run scrapers and track execution"""
+    def __init__(self, db: Session):
+        self.db = db
+
+    def persist_scraped_items(self, supplier_id: int, items: list[dict]):
+        """items: list of {'sku':..., 'title':..., 'price':..., 'url':...} """
+        supplier = self.db.query(Supplier).get(supplier_id)
+        for it in items:
+            # try to find existing product by sku or url
+            prod = None
+            if it.get('sku'):
+                prod = self.db.query(Product).filter(Product.sku == it['sku']).first()
+            if not prod and it.get('url'):
+                prod = self.db.query(Product).filter(Product.source_url == it['url']).first()
+            if not prod:
+                prod = Product(name=it.get('title') or 'Unknown', sku=it.get('sku'), source_url=it.get('url'), supplier_id=supplier_id)
+                self.db.add(prod)
+                self.db.flush()
+            # record price history
+            pph = ProductPriceHistory(product_id=prod.id, price=it['price'])
+            self.db.add(pph)
+        self.db.commit()
     
     @staticmethod
     async def run_scraper_for_supplier(db: Session, supplier_id: int) -> ScraperRun:
