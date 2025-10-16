@@ -1,0 +1,108 @@
+from sqlalchemy.orm import Session
+from fastapi import HTTPException, status
+from app.models.user import User, user_roles
+from app.schemas.user import UserCreate, UserUpdate
+from app.core.security import get_password_hash
+from typing import List, Optional
+from datetime import datetime
+
+
+# ---------------- CREATE ----------------
+def create_user(db: Session, user_in: UserCreate) -> User:
+    """Create new user with role assignments."""
+    existing = db.query(User).filter(User.email == user_in.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    user = User(
+        email=user_in.email,
+        full_name=user_in.full_name,
+        phone=user_in.phone,
+        hashed_password=get_password_hash(user_in.password)
+    )
+
+    db.add(user)
+    db.flush()  # Assigns user.id before commit
+
+    if user_in.role_ids:
+        for role_id in user_in.role_ids:
+            db.execute(user_roles.insert().values(user_id=user.id, role_id=role_id))
+
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+# ---------------- READ ----------------
+def list_users(db: Session) -> List[User]:
+    """Return all active users."""
+    return db.query(User).filter(User.is_active == True).all()
+
+
+def get_user(db: Session, user_id: int) -> User:
+    """Get user by ID if active."""
+    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+
+# ---------------- UPDATE ----------------
+def update_user(db: Session, user_id: int, user_in: UserUpdate) -> User:
+    """Update user info and roles."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    data = user_in.model_dump(exclude_unset=True)
+    role_ids = data.pop("role_ids", None)
+
+    for field, value in data.items():
+        setattr(user, field, value)
+
+    # Update roles if provided
+    if role_ids is not None:
+        db.execute(user_roles.delete().where(user_roles.c.user_id == user.id))
+        for role_id in role_ids:
+            db.execute(user_roles.insert().values(user_id=user.id, role_id=role_id))
+
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+# ---------------- SOFT DELETE ----------------
+def soft_delete_user(db: Session, user_id: int):
+    """Soft delete (deactivate) a user."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if not user.is_active:
+        raise HTTPException(status_code=400, detail="User already inactive")
+
+    user.is_active = False
+    if hasattr(user, "deleted_at"):
+        user.deleted_at = datetime.utcnow()
+
+    db.commit()
+    return {"detail": f"User '{user.full_name}' deactivated successfully"}
+
+
+# ---------------- RESTORE ----------------
+def restore_user(db: Session, user_id: int):
+    """Re-enable soft-deleted user."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if user.is_active:
+        raise HTTPException(status_code=400, detail="User already active")
+
+    user.is_active = True
+    if hasattr(user, "deleted_at"):
+        user.deleted_at = None
+
+    db.commit()
+    db.refresh(user)
+    return {"detail": f"User '{user.full_name}' restored successfully"}
