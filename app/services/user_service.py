@@ -39,11 +39,28 @@ def list_users(db: Session) -> List[User]:
     return db.query(User).filter(User.is_active == True).all()
 
 
-def get_user(db: Session, user_id: int) -> User:
-    """Get user by ID if active."""
-    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+# -----------------------------------------------------------------------------
+# GET USER
+# -----------------------------------------------------------------------------
+
+def get_user(
+    db: Session,
+    user_id: Optional[int] = None,
+    email: Optional[str] = None
+) -> Optional[User]:
+    """Retrieve user by ID or email."""
+    query = db.query(User)
+    if user_id:
+        user = query.filter(User.id == user_id, User.is_active == True).first
+    elif email:
+        print(User)
+        user = query.filter(User.email == email, User.is_active == True).first()
+    else:
+        raise HTTPException(status_code=400, detail="Missing user identifier")
+
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
     return user
 
 
@@ -106,3 +123,14 @@ def restore_user(db: Session, user_id: int):
     db.commit()
     db.refresh(user)
     return {"detail": f"User '{user.full_name}' restored successfully"}
+
+def get_user_menus(role: str):
+    """Define role-based menu visibility."""
+    role_menus = {
+        "admin": ["Dashboard", "Users", "Finance", "HR", "Projects", "Reports"],
+        "technician": ["Dashboard", "Tasks", "Maintenance", "Reports"],
+        "finance": ["Dashboard", "Billing", "Payments", "Reports"],
+        "hr": ["Dashboard", "Employees", "Payroll", "Reports"],
+        "marketing": ["Dashboard", "Campaigns", "Reports"],
+    }
+    return role_menus.get(role.lower(), ["Dashboard"])

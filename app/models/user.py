@@ -30,6 +30,7 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     deleted_at = Column(DateTime(timezone=True), nullable=True)
+    role = Column(String, nullable=True, default="user")
 
     
     # Relationships
@@ -54,7 +55,7 @@ class Role(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, unique=True, nullable=False, index=True)
     description = Column(String, nullable=True)
-    #permissions = Column(JSON, default=list)  # List of permission strings
+    permissions = Column(JSON, default=list)  # List of permission strings
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     
      # ✅ Proper relationship with permissions

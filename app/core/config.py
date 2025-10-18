@@ -43,5 +43,8 @@ class Settings(BaseSettings):
     SCRAPER_USER_AGENT: str = "Mozilla/5.0"
     SCRAPER_TIMEOUT: int = 30000
     SCRAPER_RETRY_ATTEMPTS: int = 3
+    
+    # 👇 ADD THIS MISSING SETTING 👇
+    REFRESH_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7 # e.g., 7 days
 
 settings = Settings()

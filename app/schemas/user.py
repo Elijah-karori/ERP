@@ -12,6 +12,19 @@ class Permission(PermissionBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class Token(BaseModel):
+    access_token: str
+    refresh_token: str | None = None
+    token_type: str = "bearer"
+
+
+class RegisterRequest(BaseModel):
+    full_name: str
+    email: EmailStr
+    phone: str
+    password: str
+    role_ids: list[int] | None = None
+
 # ------------------- Role -------------------
 class RoleBase(BaseModel):
     name: str
@@ -27,12 +40,7 @@ class Role(RoleBase):
     model_config = ConfigDict(from_attributes=True)
 
 
-class Role(RoleBase):
-    id: int
-    created_at: datetime
-    
-    class Config:
-        from_attributes = True
+
 
 
 # ------------------- User -------------------
@@ -63,7 +71,19 @@ class UserListResponse(BaseModel):
     users: List[UserResponse]
     model_config = ConfigDict(from_attributes=True)
 
+# ---------------------------------------------------------------------
+# Output schema for responses
+# ---------------------------------------------------------------------
+class UserOut(UserBase):
+    id: int
+    role: Optional[str] = None
+    menus: Optional[List[str]] = []
 
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True  # for ORM compatibility (SQLAlchemy models)
 
 
 '''
@@ -76,6 +96,12 @@ class RoleBase(BaseModel):
 class RoleCreate(RoleBase):
     pass
 
+class Role(RoleBase):
+    id: int
+    created_at: datetime
+    
+    class Config:
+        from_attributes = True
 
 class UserBase(BaseModel):
     email: EmailStr
