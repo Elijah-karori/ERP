@@ -20,6 +20,14 @@ class LeadSource(str, enum.Enum):
     COLD_CALL = "cold_call"
     WALK_IN = "walk_in"
     OTHER = "other"
+    
+class CampaignStatus(str, enum.Enum):
+    DRAFT = "draft"
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    COMPLETED = "completed"
+
 
 class Lead(Base):
     __tablename__ = "leads"
@@ -57,5 +65,6 @@ class Campaign(Base):
     
     start_date = Column(DateTime(timezone=True), nullable=True)
     end_date = Column(DateTime(timezone=True), nullable=True)
+    status = Column(Enum(CampaignStatus), default=CampaignStatus.DRAFT)
     
     created_at = Column(DateTime(timezone=True), server_default=func.now())

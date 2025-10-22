@@ -31,7 +31,8 @@ class Purchase(Base):
     supplier = relationship("Supplier", back_populates="purchases")
     purchase_items = relationship("PurchaseItem", back_populates="purchase", cascade="all, delete-orphan")
     payments = relationship("Payment", back_populates="purchase", cascade="all, delete-orphan")
-
+    workflow_instance_id = Column(Integer, ForeignKey("workflow_instances.id", ondelete="SET NULL"))
+    workflow_instance = relationship("WorkflowInstance", backref="purchase", uselist=False)
 class PurchaseItem(Base):
     __tablename__ = "purchase_items"
     
@@ -104,7 +105,8 @@ class BOMVariance(Base):
     task = relationship("Task", backref="variances")
     product = relationship("Product")
     approver = relationship("User")
-
+    workflow_instance_id = Column(Integer, ForeignKey("workflow_instances.id", ondelete="SET NULL"))
+    workflow_instance = relationship("WorkflowInstance", backref="bom_variance", uselist=False)
 class TechnicianKPI(Base):
     """Track technician performance metrics"""
     __tablename__ = "technician_kpis"

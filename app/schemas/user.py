@@ -74,10 +74,17 @@ class UserListResponse(BaseModel):
 # ---------------------------------------------------------------------
 # Output schema for responses
 # ---------------------------------------------------------------------
-class UserOut(UserBase):
+class MenuItem(BaseModel):
+    key: str
+    label: str
+    path: str
+
+class UserOut(BaseModel):
     id: int
-    role: Optional[str] = None
-    menus: Optional[List[str]] = []
+    email: str
+    full_name: str
+    role: str
+    menus: Optional[List[MenuItem]] = []
 
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

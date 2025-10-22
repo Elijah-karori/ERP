@@ -6,6 +6,7 @@ from typing import List, Optional
 from app.models.finance import TechnicianKPI, CustomerSatisfaction, BOMVariance
 from app.models.project import Task, TaskStatus
 import logging
+from app.services.workflow_service import WorkflowService
 
 logger = logging.getLogger(__name__)
 
@@ -137,3 +138,31 @@ class TechnicianService:
         db.refresh(csat)
         
         return csat
+        
+@staticmethod
+def approve_task_completion(db: Session, task_id: int, approver_id: int, approve: bool, comment: str = None):
+        """Approve or reject technician task completion"""
+        from app.models.project import Task, TaskStatus
+        task = db.query(Task).filter(Task.id == task_id).first()
+        if not task:
+            raise ValueError("Task not found")
+
+        wf = WorkflowService(db)
+        if approve:
+            wf.start_workflow(
+                entity_type="task_completion",
+                entity_id=task.id,
+                initiator_id=approver_id,
+                action="approve",
+                comment=comment
+            )
+            task.status = TaskStatus.APPROVED
+        else:
+            wf.start_workflow(
+                entity_type="task_completion",
+                entity_id=task.id,
+                initiator_id=approver_id,
+                action="reject",
+                comment=comment
+            )
+            task.status = TaskStatus.REJECTED

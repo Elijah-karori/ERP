@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import List, Dict, Optional
 import logging
+from app.services.workflow_service import WorkflowService
 
 from app.models.hr import (
     EmployeeProfile, RateCard, Payout, Complaint, AttendanceRecord,
@@ -599,3 +600,35 @@ class HRService:
         return db.query(Complaint).filter(
             Complaint.is_valid == None
         ).order_by(Complaint.reported_at.desc()).limit(limit).all()
+        
+    @staticmethod
+    def approve_leave_with_workflow(db: Session, leave_id: int, approver_id: int, approve: bool, comment: str = None):
+            """Approve or reject leave request via workflow"""
+            from app.models.hr import LeaveRequest, PaymentStatus
+            leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
+            if not leave:
+                raise ValueError("Leave request not found")
+            
+            wf = WorkflowService()
+            if approve:
+                wf.start_workflow(
+                    entity_type="leave_request",
+                    entity_id=leave.id,
+                    initiator_id=approver_id,
+                    action="approve",
+                    comment=comment
+                )
+                leave.status = PaymentStatus.APPROVED
+            else:
+                wf.start_workflow(
+                    entity_type="leave_request",
+                    entity_id=leave.id,
+                    initiator_id=approver_id,
+                    action="reject",
+                    comment=comment
+                )
+                leave.status = PaymentStatus.REJECTED
+            
+            db.commit()
+            db.refresh(leave)
+            return leave

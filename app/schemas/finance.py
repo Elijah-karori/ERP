@@ -125,6 +125,11 @@ class BOMVarianceBase(BaseModel):
     product_id: int
     expected_qty: int
     actual_qty: int
+    variance_qty: int
+    variance_cost: Decimal
+    variance_percent: Decimal
+    approval_notes: Optional[str] = None
+
 
 class BOMVarianceCreate(BOMVarianceBase):
     pass
@@ -136,12 +141,28 @@ class BOMVariance(BOMVarianceBase):
     variance_percent: Decimal
     approved: bool
     approver_id: Optional[int]
-    approval_notes: Optional[str]
+    #approval_notes: Optional[str]
     created_at: datetime
     approved_at: Optional[datetime]
     
     class Config:
         from_attributes = True
+
+class BOMVarianceOut(BOMVarianceBase):
+    id: int
+    approved: bool
+    approver_id: Optional[int] = None
+    created_at: datetime
+    approved_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+class BOMVarianceApprovalRequest(BaseModel):
+    approved: bool
+    approver_id: int
+    notes: Optional[str] = None
+
 
 class VarianceApproval(BaseModel):
     variance_id: int
@@ -185,6 +206,20 @@ class ProjectFinancials(ProjectFinancialsBase):
     margin_percent: Decimal
     updated_at: datetime
     
+    class Config:
+        from_attributes = True
+
+class ProjectFinancialsOut(BaseModel):
+    project_id: int
+    material_cost: Decimal
+    labor_cost: Decimal
+    overhead_cost: Decimal
+    total_cost: Decimal
+    revenue: Decimal
+    gross_margin: Decimal
+    margin_percent: Decimal
+    updated_at: datetime
+
     class Config:
         from_attributes = True
 

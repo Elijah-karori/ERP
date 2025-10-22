@@ -4,7 +4,7 @@ from app.core.database import get_db
 from app.services import user_service
 from app.schemas.user import UserCreate, UserUpdate, UserResponse, UserListResponse
 
-router = APIRouter(prefix="/users", tags=["Users"])
+router = APIRouter()
 
 
 @router.post("/", response_model=UserResponse, status_code=status.HTTP_201_CREATED)

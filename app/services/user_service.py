@@ -124,13 +124,35 @@ def restore_user(db: Session, user_id: int):
     db.refresh(user)
     return {"detail": f"User '{user.full_name}' restored successfully"}
 
-def get_user_menus(role: str):
-    """Define role-based menu visibility."""
-    role_menus = {
-        "admin": ["Dashboard", "Users", "Finance", "HR", "Projects", "Reports"],
-        "technician": ["Dashboard", "Tasks", "Maintenance", "Reports"],
-        "finance": ["Dashboard", "Billing", "Payments", "Reports"],
-        "hr": ["Dashboard", "Employees", "Payroll", "Reports"],
-        "marketing": ["Dashboard", "Campaigns", "Reports"],
+def get_user_menus(user: User):
+    """
+    Build menus/modules visible to user based on role names or permissions.
+    Return a list of menu dicts: {"key": "finance", "label": "Finance", "path": "/finance", "permissions": [...]}
+    """
+    # Basic default dashboard menu
+    menus = [{"key": "dashboard", "label": "Dashboard", "path": "/"}]
+
+    role_names = set()
+    if hasattr(user, "roles") and user.roles:
+        role_names.update([r.name for r in user.roles])
+    if getattr(user, "role", None):
+        role_names.add(user.role)
+
+    # role -> menus mapping
+    role_map = {
+        "admin": ["projects", "tasks", "inventory", "finance", "hr", "marketing", "procurement", "technicians"],
+        "finance": ["finance", "projects", "customers"],
+        "procurements": ["procurement", "inventory", "suppliers"],
+        "technician": ["tasks", "projects", "technician_kpi"],
+        "customer": ["projects", "invoices"],
+        "marketing": ["marketing", "leads"]
     }
-    return role_menus.get(role.lower(), ["Dashboard"])
+
+    aggregated = set()
+    for r in role_names:
+        aggregated.update(role_map.get(r, []))
+
+    for item in sorted(list(aggregated)):
+        menus.append({"key": item, "label": item.replace("_", " ").title(), "path": f"/{item}"})
+
+    return menus
