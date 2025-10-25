@@ -18,7 +18,7 @@ from app.models.user import User
 logger = logging.getLogger(__name__)
 
 class WorkflowService:
-    """State-machine workflow manager used by Finance, HR, Procurement, Technicians."""
+    """Enhanced Workflow Manager supporting multi-role approvals and escalations."""
 
     # ============================================================
     # CREATE WORKFLOW DEFINITION
@@ -34,20 +34,19 @@ class WorkflowService:
         db.flush()
 
         for stage_data in data.stages:
-            stage = WorkflowStage(
+            db.add(WorkflowStage(
                 workflow_id=workflow.id,
                 name=stage_data.name,
                 order_index=stage_data.order_index,
                 required_role=stage_data.required_role,
-            )
-            db.add(stage)
+            ))
 
         db.commit()
         db.refresh(workflow)
         return workflow
 
     # ============================================================
-    # START NEW WORKFLOW INSTANCE
+    # START NEW INSTANCE
     # ============================================================
     @staticmethod
     def start_workflow_instance(db: Session, data: WorkflowInstanceCreate):
@@ -77,7 +76,7 @@ class WorkflowService:
         return instance
 
     # ============================================================
-    # PERFORM ACTION (used by /workflows/actions)
+    # PERFORM ACTION
     # ============================================================
     @staticmethod
     def perform_workflow_action(db: Session, data: WorkflowActionCreate):
@@ -94,6 +93,7 @@ class WorkflowService:
             if not WorkflowService._user_has_role(user, current_stage.required_role):
                 raise HTTPException(status_code=403, detail=f"User lacks '{current_stage.required_role}' role")
 
+        # Create audit log
         action_record = WorkflowAction(
             instance_id=instance.id,
             user_id=data.user_id,
@@ -102,47 +102,69 @@ class WorkflowService:
         )
         db.add(action_record)
 
-        # handle transitions
+        # Handle transitions
         WorkflowService._apply_transition(db, instance, data.action)
         db.commit()
         db.refresh(instance)
         return instance
 
     # ============================================================
-    # ADVANCE STAGE (used by domain services)
+    # ESCALATE (NEW)
     # ============================================================
     @staticmethod
-    def advance_stage(db: Session, related_model: str, related_id: int, actor_id: int, action: str):
-        instance = db.query(WorkflowInstance).filter_by(
-            related_model=related_model, related_id=related_id
-        ).first()
+    def escalate(db: Session, instance_id: int, user_id: int, comment: str = None):
+        """Escalate workflow to next senior role."""
+        instance = db.query(WorkflowInstance).filter_by(id=instance_id).first()
         if not instance:
             raise HTTPException(status_code=404, detail="Workflow instance not found")
 
-        user = db.query(User).filter_by(id=actor_id).first()
+        user = db.query(User).filter_by(id=user_id).first()
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
 
         current_stage = instance.current_stage
-        if current_stage and not WorkflowService._user_has_role(user, current_stage.required_role):
-            raise HTTPException(status_code=403, detail=f"User lacks role '{current_stage.required_role}'")
+        next_stage = current_stage.next_stage if current_stage else None
 
-        # record audit
-        action_type = WorkflowActionType.approve if action == "approve" else WorkflowActionType.reject
+        if not next_stage:
+            raise HTTPException(status_code=400, detail="No higher stage to escalate to")
+
         db.add(WorkflowAction(
             instance_id=instance.id,
-            user_id=actor_id,
-            action=action_type,
-            comment=f"Auto transition on {related_model}"
+            user_id=user_id,
+            action=WorkflowActionType.escalate,
+            comment=comment or "Escalated to next level"
         ))
 
-        WorkflowService._apply_transition(db, instance, action_type)
+        instance.current_stage_id = next_stage.id
+        instance.status = WorkflowStatus.pending
+        instance.updated_at = datetime.utcnow()
+
         db.commit()
         db.refresh(instance)
         return instance
 
     # ============================================================
-    # INTERNAL: TRANSITION LOGIC
+    # FETCH PENDING FOR ROLE/USER (for overlay dashboards)
+    # ============================================================
+    @staticmethod
+    def get_pending_for_role(db: Session, role: str):
+        """Return all pending instances where the next stage requires this role."""
+        return db.query(WorkflowInstance).join(WorkflowStage).filter(
+            WorkflowInstance.status == WorkflowStatus.pending,
+            WorkflowStage.required_role == role
+        ).all()
+
+    @staticmethod
+    def get_pending_for_user(db: Session, user: User):
+        """Return all pending workflows for user's roles."""
+        roles = [r.name for r in getattr(user, "roles", [])] or [user.role]
+        return db.query(WorkflowInstance).join(WorkflowStage).filter(
+            WorkflowInstance.status == WorkflowStatus.pending,
+            WorkflowStage.required_role.in_(roles)
+        ).all()
+
+    # ============================================================
+    # INTERNAL TRANSITION LOGIC
     # ============================================================
     @staticmethod
     def _apply_transition(db: Session, instance: WorkflowInstance, action: WorkflowActionType):
@@ -159,6 +181,8 @@ class WorkflowService:
             instance.status = WorkflowStatus.rejected
         elif action == WorkflowActionType.comment:
             pass  # no state change
+        elif action == WorkflowActionType.escalate:
+            instance.status = WorkflowStatus.pending
         instance.updated_at = datetime.utcnow()
 
     # ============================================================

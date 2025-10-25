@@ -111,3 +111,14 @@ async def get_technician_altitude(
         "on_time_rate": float(latest_kpi.on_time_rate),
         "csat_score": float(latest_kpi.csat_score) if latest_kpi.csat_score else None
     }
+
+@router.get("/satisfaction", response_model=List[CustomerSatisfactionSchema])
+async def list_customer_satisfaction(
+    technician_id: int = Query(None),
+    task_id: int = Query(None),
+    limit: int = Query(50),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """List customer satisfaction feedback records"""
+    return TechnicianService.get_satisfaction_records(db, technician_id, task_id, limit) 

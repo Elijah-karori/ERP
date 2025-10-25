@@ -166,3 +166,18 @@ def approve_task_completion(db: Session, task_id: int, approver_id: int, approve
                 comment=comment
             )
             task.status = TaskStatus.REJECTED
+
+@staticmethod
+def get_satisfaction_records(
+    db: Session,
+    technician_id: Optional[int] = None,
+    task_id: Optional[int] = None,
+    limit: int = 50
+) -> List[CustomerSatisfaction]:
+    """Fetch customer satisfaction records with filters"""
+    query = db.query(CustomerSatisfaction)
+    if technician_id:
+        query = query.filter(CustomerSatisfaction.technician_id == technician_id)
+    if task_id:
+        query = query.filter(CustomerSatisfaction.task_id == task_id)
+    return query.order_by(CustomerSatisfaction.created_at.desc()).limit(limit).all()

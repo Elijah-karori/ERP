@@ -40,7 +40,7 @@ menus_by_role = {
     "finance": [
         {"key": "dashboard", "label": "Dashboard", "path": "/"},
         {"key": "payouts", "label": "Payouts", "path": "/finance/payouts"},
-        {"key": "payments", "label": "Payments", "path": "/finance/payments"},
+        #{"key": "payments", "label": "Payments", "path": "/finance/payments"},
         {"key": "approvals", "label": "Approvals", "path": "/workflows/finance"},
         {"key": "reports", "label": "Reports", "path": "/finance/reports"},
     ],
@@ -90,6 +90,23 @@ menus_by_role = {
         {"key": "approvals", "label": "Approvals", "path": "/workflows/procurement"},
     ],
 
+    "project_manager": [
+    {"label": "Dashboard", "path": "/dashboard"},
+    {"label": "Projects", "path": "/projects"},
+    {"label": "Tasks", "path": "/tasks"},
+    {"label": "Team Management", "path": "/team"},
+    {"label": "Approvals", "path": "/approvals"},
+    {"label": "Reports", "path": "/reports"},
+    ],
+
+    "lead_technician": [
+    {"label": "Dashboard", "path": "/dashboard"},
+    {"label": "My Team Tasks", "path": "/technician/team-tasks"},
+    {"label": "BOM Requests", "path": "/bom/requests"},
+    {"label": "Escalations", "path": "/technician/escalations"},
+    {"label": "Approvals", "path": "/approvals"},
+    {"label": "Reports", "path": "/reports"},],
+
     # -----------------------------------------------------------------
     # Technician
     # -----------------------------------------------------------------
@@ -119,12 +136,12 @@ menus_by_role = {
     # -----------------------------------------------------------------
     # Project Manager
     # -----------------------------------------------------------------
-    "project_manager": [
-        {"key": "dashboard", "label": "Dashboard", "path": "/"},
-        {"key": "projects", "label": "Projects", "path": "/projects"},
-        {"key": "tasks", "label": "Tasks", "path": "/tasks"},
-        {"key": "finance", "label": "Finance Overview", "path": "/finance"},
-    ],
+    #"project_manager": [
+    #    {"key": "dashboard", "label": "Dashboard", "path": "/"},
+    #    {"key": "projects", "label": "Projects", "path": "/projects"},
+    #    {"key": "tasks", "label": "Tasks", "path": "/tasks"},
+    #    {"key": "finance", "label": "Finance Overview", "path": "/finance"},
+    #],
 }
 
 # ----------------------------------------------------------------------
