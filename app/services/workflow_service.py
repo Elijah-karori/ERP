@@ -10,8 +10,7 @@ from app.models.workflow import (
     WorkflowDefinition, WorkflowStage, WorkflowInstance,
     WorkflowAction, WorkflowStatus, WorkflowActionType
 )
-from app.schemas.workflow import (
-    WorkflowDefinitionCreate, WorkflowInstanceCreate, WorkflowActionCreate
+from app.schemas.workflow import ( WorkflowDefinitionCreate, WorkflowInstanceCreate, WorkflowActionCreate
 )
 from app.models.user import User
 

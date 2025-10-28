@@ -1,11 +1,23 @@
+import random
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
-from app.models.user import User, user_roles
+from app.models.hr import EmployeeProfile, EngagementType
+from app.models.user import User, user_roles, Role
 from app.schemas.user import UserCreate, UserUpdate
+from app.services.workflow_service import WorkflowService
+from app.models.workflow import 
 from app.core.security import get_password_hash
 from typing import List, Optional
 from datetime import datetime
 
+
+def generate_employee_code(db: Session) -> str:
+    """Generate unique employee code like EMP-00023."""
+    prefix = "EMP"
+    while True:
+        code = f"{prefix}-{random.randint(10000, 99999)}"
+        if not db.query(EmployeeProfile).filter_by(employee_code=code).first():
+            return code
 
 # ---------------- CREATE ----------------
 def create_user(db: Session, user_in: UserCreate) -> User:
@@ -24,9 +36,53 @@ def create_user(db: Session, user_in: UserCreate) -> User:
     db.add(user)
     db.flush()  # Assigns user.id before commit
 
+    # 2️⃣ Assign roles
+    role_names = []
+    roles = []
     if user_in.role_ids:
         for role_id in user_in.role_ids:
             db.execute(user_roles.insert().values(user_id=user.id, role_id=role_id))
+
+        
+        roles = db.query(Role).filter(Role.id.in_(user_in.role_ids)).all()
+        role_names = [r.name.lower() for r in roles]
+
+    # 3️⃣ Auto-create EmployeeProfile
+    hr_roles = {"technician", "employee", "lead_technician", "project_manager", "hr"}
+    if any(r in hr_roles for r in role_names):
+        existing_profile = db.query(EmployeeProfile).filter_by(user_id=user.id).first()
+        if not existing_profile:
+            role = roles[0] if roles else None
+            main_role = role.name.lower() if role else "technicnian"
+
+            # Role → Department map
+            department_map = {
+                "technician": "Technical",
+                "lead_technician": "Technical",
+                "project_manager": "Projects",
+                "hr": "Human Resource",
+                "employee": "General"
+            }
+
+            # Pick valid engagement type safely
+            try:
+                engagement = EngagementType.SERVICE_BASED
+            except AttributeError:
+                engagement = list(EngagementType)[0]
+
+            profile = EmployeeProfile(
+                user_id=user.id,
+                role_id=role.id if role else None,
+                employee_code=generate_employee_code(db),
+                engagement_type=engagement,
+                department=department_map.get(main_role, "General"),
+                designation=main_role.replace("_", " ").title(),
+                hire_date=datetime.utcnow().date(),
+                is_active=True,
+            )
+            db.add(profile)
+
+
 
     db.commit()
     db.refresh(user)
