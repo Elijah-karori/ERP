@@ -1,12 +1,14 @@
 # ============================================================================
 # FILE: app/services/hr_service.py
 # ============================================================================
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import List, Dict, Optional
 import logging
+from app.core.security import get_password_hash
 from app.services.workflow_service import WorkflowService
 
 from app.models.hr import (
@@ -28,47 +30,77 @@ class HRService:
     ATTENDANCE_PENALTY_THRESHOLD = 80.0  # Below 80% attendance
     QUALITY_BONUS_THRESHOLD = 4.5        # Above 4.5 rating
     ON_TIME_BONUS_THRESHOLD = 90.0       # Above 90% on-time completion
+
+    
+
+    @staticmethod
+    def ensure_user_exists(db: Session, email: str, full_name: str, phone: Optional[str] = None) -> User:
+        """Ensure a user exists before creating employee profile."""
+        user = db.query(User).filter(User.email == email).first()
+        if user:
+            return user
+
+        hashed_password = get_password_hash("TempPass@123")
+        user = User(
+            email=email,
+            full_name=full_name,
+            phone=phone,
+            hashed_password=hashed_password,
+            is_employee=True,
+            employee_status="employee",
+            is_active=True,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return user
+
+    @staticmethod
+    def toggle_employee_status(db: Session, user_id: int) -> dict:
+        """Toggle a user's employee status."""
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        user.is_employee = not user.is_employee
+        user.employee_status = "employee" if user.is_employee else "non_employee"
+        db.commit()
+        db.refresh(user)
+        return {"detail": f"User '{user.full_name}' is now {user.employee_status}"}
     
     @staticmethod
     def create_employee_profile(
         db: Session,
-        user_id: int,
-        employee_code: str,
+        email: str,
+        full_name: str,
         engagement_type: EngagementType,
         hire_date: date,
+        phone: Optional[str] = None,
         **kwargs
     ) -> EmployeeProfile:
-        """Create employee profile"""
-        
-        # Check if profile already exists
-        existing = db.query(EmployeeProfile).filter(
-            EmployeeProfile.user_id == user_id
-        ).first()
-        
+        """Create employee profile, auto-creating user if missing."""
+        user = HRService.ensure_user_exists(db, email=email, full_name=full_name, phone=phone)
+
+        # Prevent duplicates
+        existing = db.query(EmployeeProfile).filter(EmployeeProfile.user_id == user.id).first()
         if existing:
-            raise ValueError(f"Employee profile already exists for user {user_id}")
-        
-        # Check if employee code is unique
-        code_exists = db.query(EmployeeProfile).filter(
-            EmployeeProfile.employee_code == employee_code
-        ).first()
-        
-        if code_exists:
-            raise ValueError(f"Employee code {employee_code} already exists")
-        
+            raise ValueError(f"Profile already exists for user {user.id}")
+
+        code = generate_employee_code(db)
         profile = EmployeeProfile(
-            user_id=user_id,
-            employee_code=employee_code,
+            user_id=user.id,
+            employee_code=code,
             engagement_type=engagement_type,
             hire_date=hire_date,
-            **kwargs
+            **kwargs,
         )
-        
+
+        user.is_employee = True
+        user.employee_status = "employee"
+
         db.add(profile)
         db.commit()
         db.refresh(profile)
-        
-        logger.info(f"✓ Created employee profile: {employee_code}")
         return profile
     
     @staticmethod

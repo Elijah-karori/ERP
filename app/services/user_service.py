@@ -5,7 +5,7 @@ from app.models.hr import EmployeeProfile, EngagementType
 from app.models.user import User, user_roles, Role
 from app.schemas.user import UserCreate, UserUpdate
 from app.services.workflow_service import WorkflowService
-from app.models.workflow import 
+#from app.models.workflow import 
 from app.core.security import get_password_hash
 from typing import List, Optional
 from datetime import datetime
@@ -36,51 +36,63 @@ def create_user(db: Session, user_in: UserCreate) -> User:
     db.add(user)
     db.flush()  # Assigns user.id before commit
 
-    # 2️⃣ Assign roles
+    # --- Role assignment ---
     role_names = []
     roles = []
     if user_in.role_ids:
         for role_id in user_in.role_ids:
             db.execute(user_roles.insert().values(user_id=user.id, role_id=role_id))
 
-        
         roles = db.query(Role).filter(Role.id.in_(user_in.role_ids)).all()
         role_names = [r.name.lower() for r in roles]
 
-    # 3️⃣ Auto-create EmployeeProfile
-    hr_roles = {"technician", "employee", "lead_technician", "project_manager", "hr"}
+    # --- Mark as employee if in HR roles ---
+    hr_roles = {"technician", "employee", "lead_technician", "project_manager", "hr", "finance"}
     if any(r in hr_roles for r in role_names):
+        user.is_employee = True
+        user.employee_status = "employee"
+
+        # Auto-create EmployeeProfile if missing
         existing_profile = db.query(EmployeeProfile).filter_by(user_id=user.id).first()
         if not existing_profile:
             role = roles[0] if roles else None
-            main_role = role.name.lower() if role else "technicnian"
-
-            # Role → Department map
             department_map = {
                 "technician": "Technical",
                 "lead_technician": "Technical",
                 "project_manager": "Projects",
                 "hr": "Human Resource",
-                "employee": "General"
+                "finance": "Finance",
+                "employee": "General",
             }
 
-            # Pick valid engagement type safely
-            try:
-                engagement = EngagementType.SERVICE_BASED
-            except AttributeError:
-                engagement = list(EngagementType)[0]
+            engagement = getattr(EngagementType, "SERVICE_BASED", list(EngagementType)[0])
 
             profile = EmployeeProfile(
                 user_id=user.id,
                 role_id=role.id if role else None,
                 employee_code=generate_employee_code(db),
                 engagement_type=engagement,
-                department=department_map.get(main_role, "General"),
-                designation=main_role.replace("_", " ").title(),
+                department=department_map.get(role.name.lower(), "General"),
+                designation=role.name.replace("_", " ").title(),
                 hire_date=datetime.utcnow().date(),
                 is_active=True,
             )
             db.add(profile)
+
+        # 🔁 Initiate HR approval workflow
+        try:
+            workflow = WorkflowService.start_workflow_instance(
+                db,
+                data={
+                    "workflow_id": 1,  # You can configure specific HR approval workflow here
+                    "related_model": "EmployeeProfile",
+                    "related_id": user.id,
+                    "initiated_by": user.id,
+                },
+            )
+            print(f"Started HR workflow instance {workflow.id}")
+        except Exception as e:
+            print(f"⚠️ Workflow initiation skipped: {e}")
 
 
 

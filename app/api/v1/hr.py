@@ -16,6 +16,8 @@ from app.schemas.hr import (
     AttendanceRecordCreate, AttendanceRecordResponse,
     PayoutApproveRequest
 )
+from app.models.hr import EmployeeProfile
+    
 
 router = APIRouter()
 
@@ -27,7 +29,7 @@ router = APIRouter()
 @router.post("/employees", response_model=EmployeeProfileResponse, status_code=status.HTTP_201_CREATED)
 def create_employee_profile(
     data: EmployeeProfileCreate,
-    db: Session = Depends(get_db),
+   db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """Create employee profile (Admin/HR only)"""
@@ -36,7 +38,7 @@ def create_employee_profile(
             db=db,
             user_id=data.user_id,
             employee_code=data.employee_code,
-            engagement_type=data.engagement_type,
+          engagement_type=data.engagement_type,
             hire_date=data.hire_date,
             department=data.department,
             designation=data.designation,
@@ -59,7 +61,6 @@ def get_employee_profile(
     current_user: User = Depends(get_current_user)
 ):
     """Get employee profile"""
-    from app.models.hr import EmployeeProfile
     
     profile = db.query(EmployeeProfile).filter(
         EmployeeProfile.user_id == employee_id
@@ -70,6 +71,20 @@ def get_employee_profile(
     
     return profile
 
+@router.patch("/employees/{user_id}/toggle-status")
+def toggle_employee_status(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Activate/deactivate employee status."""
+    try:
+        result = HRService.toggle_employee_status(db, user_id)
+        return {"status": "success", "message": result["detail"]}
+    except HTTPException as e:
+        raise e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/employees", response_model=List[EmployeeProfileResponse])
 def list_employees(
@@ -81,7 +96,7 @@ def list_employees(
     current_user: User = Depends(get_current_user)
 ):
     """List all employees"""
-    from app.models.hr import EmployeeProfile
+   
     
     query = db.query(EmployeeProfile).filter(EmployeeProfile.is_active == is_active)
     
