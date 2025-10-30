@@ -71,6 +71,29 @@ def get_employee_profile(
     
     return profile
 
+@router.post("/workflow/{instance_id}/approve")
+def approve_workflow_instance(
+    instance_id: int,
+    comment: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Approve or progress an active workflow instance."""
+    from app.schemas.workflow import WorkflowActionCreate
+    from app.models.workflow import WorkflowActionType
+
+    try:
+        action = WorkflowActionCreate(
+            instance_id=instance_id,
+            user_id=current_user.id,
+            action=WorkflowActionType.approve,
+            comment=comment
+        )
+        instance = WorkflowService.perform_workflow_action(db=db, data=action)
+        return {"status": instance.status, "detail": f"Workflow {instance.id} moved to {instance.status}"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 @router.patch("/employees/{user_id}/toggle-status")
 def toggle_employee_status(
     user_id: int,
@@ -501,4 +524,5 @@ def list_complaints(employee_id: Optional[int] = None, db: Session = Depends(get
     query = db.query(Complaint)
     if employee_id:
         query = query.filter(Complaint.employee_id == employee_id)
+
     return query.all()
