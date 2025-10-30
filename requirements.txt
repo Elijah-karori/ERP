@@ -5,7 +5,7 @@ playwright
 python-multipart
 jinja2
 dotenv
-psycopg2-binary==2.9.9
+psycopg2-binary
 pydantic
 pydantic-settings
 python-jose[cryptography]
@@ -21,3 +21,4 @@ beautifulsoup4
 lxml
 celery
 redis
+
