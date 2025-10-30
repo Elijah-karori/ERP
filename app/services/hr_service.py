@@ -10,6 +10,8 @@ from typing import List, Dict, Optional
 import logging
 from app.core.security import get_password_hash
 from app.services.workflow_service import WorkflowService
+from app.schemas.workflow import WorkflowInstanceCreate
+from app.models.workflow import WorkflowStatus
 
 from app.models.hr import (
     EmployeeProfile, RateCard, Payout, Complaint, AttendanceRecord,
@@ -68,37 +70,55 @@ class HRService:
         db.refresh(user)
         return {"detail": f"User '{user.full_name}' is now {user.employee_status}"}
     
-    @staticmethod
+    
+   @staticmethod
     def create_employee_profile(
         db: Session,
-        email: str,
-        full_name: str,
+        user_id: int,
+        employee_code: str,
         engagement_type: EngagementType,
         hire_date: date,
-        phone: Optional[str] = None,
+        initiated_by: Optional[int] = None,   # <--- new param
         **kwargs
     ) -> EmployeeProfile:
-        """Create employee profile, auto-creating user if missing."""
-        user = HRService.ensure_user_exists(db, email=email, full_name=full_name, phone=phone)
+        """Create employee profile with workflow trigger"""
 
-        # Prevent duplicates
-        existing = db.query(EmployeeProfile).filter(EmployeeProfile.user_id == user.id).first()
-        if existing:
-            raise ValueError(f"Profile already exists for user {user.id}")
+        from app.models.user import User
+        from app.services.workflow_service import WorkflowService
 
-        code = generate_employee_code(db)
+        # Check user
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise ValueError(f"User {user_id} not found")
+
+        # Prevent duplicate profiles
+        if db.query(EmployeeProfile).filter_by(user_id=user_id).first():
+            raise ValueError(f"Employee profile already exists for user {user_id}")
+
+        # Create profile (status inactive until approved)
         profile = EmployeeProfile(
-            user_id=user.id,
-            employee_code=code,
+            user_id=user_id,
+            employee_code=employee_code,
             engagement_type=engagement_type,
             hire_date=hire_date,
-            **kwargs,
+            is_active=False,  # <-- starts inactive
+            **kwargs
         )
-
-        user.is_employee = True
-        user.employee_status = "employee"
-
         db.add(profile)
+        db.flush()  # get profile.id
+
+        # Trigger onboarding workflow
+        onboarding_workflow = db.query(WorkflowDefinition).filter_by(model_name="EmployeeProfile").first()
+        if onboarding_workflow:
+            instance_data = WorkflowInstanceCreate(
+                workflow_id=onboarding_workflow.id,
+                related_model="EmployeeProfile",
+                related_id=profile.id,
+                initiated_by=initiated_by or user_id
+            )
+            WorkflowService.start_workflow_instance(db=db, data=instance_data)
+            logger.info(f"Workflow started for employee profile {profile.id}")
+
         db.commit()
         db.refresh(profile)
         return profile
@@ -663,4 +683,5 @@ class HRService:
             
             db.commit()
             db.refresh(leave)
+
             return leave
