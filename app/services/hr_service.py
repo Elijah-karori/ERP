@@ -71,7 +71,7 @@ class HRService:
         return {"detail": f"User '{user.full_name}' is now {user.employee_status}"}
     
     
-   @staticmethod
+    @staticmethod
     def create_employee_profile(
         db: Session,
         user_id: int,

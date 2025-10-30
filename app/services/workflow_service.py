@@ -179,22 +179,22 @@ class WorkflowService:
             else:
                 instance.status = WorkflowStatus.approved
                 if action == WorkflowActionType.approve:
-    if next_stage:
-        instance.current_stage_id = next_stage.id
-        instance.status = WorkflowStatus.pending
-    else:
-        # Final approval
-        instance.status = WorkflowStatus.approved
+                    if next_stage:
+                        instance.current_stage_id = next_stage.id
+                        instance.status = WorkflowStatus.pending
+                    else:
+                        # Final approval
+                        instance.status = WorkflowStatus.approved
 
-        # ✅ Unlock employee on final approval
-        if instance.related_model == "EmployeeProfile":
-            profile = db.query(EmployeeProfile).filter(EmployeeProfile.id == instance.related_id).first()
-            if profile:
-                profile.is_active = True
-                user = db.query(User).filter(User.id == profile.user_id).first()
-                if user:
-                    user.is_employee = True
-                    logger.info(f"Employee '{user.full_name}' activated via workflow approval")
+                        # ✅ Unlock employee on final approval
+                        if instance.related_model == "EmployeeProfile":
+                            profile = db.query(EmployeeProfile).filter(EmployeeProfile.id == instance.related_id).first()
+                            if profile:
+                                profile.is_active = True
+                                user = db.query(User).filter(User.id == profile.user_id).first()
+                                if user:
+                                    user.is_employee = True
+                                    logger.info(f"Employee '{user.full_name}' activated via workflow approval")
         elif action == WorkflowActionType.reject:
             instance.status = WorkflowStatus.rejected
         elif action == WorkflowActionType.comment:
