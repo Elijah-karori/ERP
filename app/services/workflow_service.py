@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 from datetime import datetime
 import logging
+from app.models.hr import EmployeeProfile
+from app.models.user import User
 
 from app.models.workflow import (
     WorkflowDefinition, WorkflowStage, WorkflowInstance,
@@ -176,6 +178,23 @@ class WorkflowService:
                 instance.status = WorkflowStatus.pending
             else:
                 instance.status = WorkflowStatus.approved
+                if action == WorkflowActionType.approve:
+    if next_stage:
+        instance.current_stage_id = next_stage.id
+        instance.status = WorkflowStatus.pending
+    else:
+        # Final approval
+        instance.status = WorkflowStatus.approved
+
+        # ✅ Unlock employee on final approval
+        if instance.related_model == "EmployeeProfile":
+            profile = db.query(EmployeeProfile).filter(EmployeeProfile.id == instance.related_id).first()
+            if profile:
+                profile.is_active = True
+                user = db.query(User).filter(User.id == profile.user_id).first()
+                if user:
+                    user.is_employee = True
+                    logger.info(f"Employee '{user.full_name}' activated via workflow approval")
         elif action == WorkflowActionType.reject:
             instance.status = WorkflowStatus.rejected
         elif action == WorkflowActionType.comment:
@@ -194,3 +213,4 @@ class WorkflowService:
         if hasattr(user, "roles") and user.roles:
             return any(r.name == role_name for r in user.roles)
         return getattr(user, "role", None) == role_name
+
