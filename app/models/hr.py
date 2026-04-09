@@ -35,6 +35,32 @@ class ComplaintSeverity(str, enum.Enum):
     CRITICAL = "critical"
 
 
+class OrgUnitType(str, enum.Enum):
+    COMPANY = "company"
+    DIVISION = "division"
+    DEPARTMENT = "department"
+    TEAM = "team"
+
+
+# -------------------- ORGANIZATION STRUCTURE --------------------
+class OrganizationUnit(Base):
+    """Represents a node in the org chart (Company, Division, Dept, Team)."""
+    __tablename__ = "organization_units"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    unit_type = Column(Enum(OrgUnitType), nullable=False)
+    parent_id = Column(Integer, ForeignKey("organization_units.id"), nullable=True)
+    manager_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+    parent = relationship("OrganizationUnit", remote_side=[id], backref="children")
+    manager = relationship("User", foreign_keys=[manager_id])
+    employees = relationship("EmployeeProfile", back_populates="org_unit")
+
+
 # -------------------- EMPLOYEE PROFILE --------------------
 class EmployeeProfile(Base):
     """HR employee profile linked to a system user."""
@@ -43,11 +69,13 @@ class EmployeeProfile(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
     role_id = Column(Integer, ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
+    manager_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    organization_unit_id = Column(Integer, ForeignKey("organization_units.id"), nullable=True)
 
     employee_code = Column(String, unique=True, nullable=False, index=True)
     engagement_type = Column(Enum(EngagementType), nullable=False)
     department = Column(String, nullable=True)
-    designation = Column(String, nullable=True) 
+    designation = Column(String, nullable=True)
     hire_date = Column(Date, nullable=False)
     contract_end_date = Column(Date, nullable=True)
     termination_date = Column(Date, nullable=True)
@@ -72,14 +100,17 @@ class EmployeeProfile(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     # Relationships
-    user = relationship("User", back_populates="employee_profile", uselist=False)
+    user = relationship("User", back_populates="employee_profile", uselist=False, foreign_keys=[user_id])
     role = relationship("Role", back_populates="employee_profile")
+    manager = relationship("User", foreign_keys=[manager_id])
+    org_unit = relationship("OrganizationUnit", back_populates="employees")
 
     rate_cards = relationship("RateCard", back_populates="employee", cascade="all, delete-orphan")
     payouts = relationship("Payout", back_populates="employee", cascade="all, delete-orphan")
     complaints = relationship("Complaint", back_populates="employee", cascade="all, delete-orphan")
     attendance_records = relationship("AttendanceRecord", back_populates="employee", cascade="all, delete-orphan")
     leave_requests = relationship("LeaveRequest", back_populates="employee", cascade="all, delete-orphan")
+    leave_allocations = relationship("LeaveAllocation", back_populates="employee", cascade="all, delete-orphan")
 
 
 # -------------------- RATE CARD --------------------
@@ -95,7 +126,7 @@ class RateCard(Base):
     skill_multiplier = Column(Numeric(3, 2), default=1.0)
     certification_bonus = Column(Numeric(10, 2), default=0)
     overtime_rate = Column(Numeric(10, 2), default=0)
-    tax_rate = Column(Numeric(5, 2), default=0) 
+    tax_rate = Column(Numeric(5, 2), default=0)
     insurance_deduction = Column(Numeric(10, 2), default=0)
     valid_from = Column(Date, nullable=False)
     valid_to = Column(Date, nullable=True)
@@ -109,11 +140,11 @@ class RateCard(Base):
 # -------------------- PAYOUT --------------------
 class Payout(Base):
     __tablename__ = "payouts"
- 
+
     id = Column(Integer, primary_key=True, index=True)
     employee_id = Column(Integer, ForeignKey("employee_profiles.id", ondelete="CASCADE"), nullable=False)
 
-    period_start = Column(Date, nullable=False) 
+    period_start = Column(Date, nullable=False)
     period_end = Column(Date, nullable=False)
     base_amount = Column(Numeric(10, 2), nullable=False)
     tasks_completed = Column(Integer, default=0)
@@ -181,20 +212,49 @@ class AttendanceRecord(Base):
 
 
 # -------------------- LEAVE --------------------
+class LeaveType(Base):
+    __tablename__ = "leave_types"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, unique=True, nullable=False)
+    description = Column(Text, nullable=True)
+    is_paid = Column(Boolean, default=True)
+    default_annual_allocation = Column(Integer, default=0)
+    carryover_limit = Column(Integer, default=0)
+
+
+class LeaveAllocation(Base):
+    __tablename__ = "leave_allocations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    employee_id = Column(Integer, ForeignKey("employee_profiles.id", ondelete="CASCADE"), nullable=False)
+    leave_type_id = Column(Integer, ForeignKey("leave_types.id"), nullable=False)
+    year = Column(Integer, nullable=False)
+    total_days = Column(Integer, nullable=False)
+    used_days = Column(Integer, default=0)
+    pending_days = Column(Integer, default=0)
+
+    employee = relationship("EmployeeProfile", back_populates="leave_allocations")
+    leave_type = relationship("LeaveType")
+
+
 class LeaveRequest(Base):
     __tablename__ = "leave_requests"
 
     id = Column(Integer, primary_key=True, index=True)
     employee_id = Column(Integer, ForeignKey("employee_profiles.id", ondelete="CASCADE"), nullable=False)
-    leave_type = Column(String, nullable=False)
-    start_date = Column(Date, nullable=False)  
+    leave_type_id = Column(Integer, ForeignKey("leave_types.id"), nullable=False)
+    start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=False)
     total_days = Column(Integer, nullable=False)
     reason = Column(Text, nullable=False)
-    status = Column(String, default="pending")
+    status = Column(String, default="pending") # pending, manager_approved, hr_approved, rejected, cancelled
+    attachment_url = Column(String, nullable=True)
+
     approved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     requested_at = Column(DateTime(timezone=True), server_default=func.now())
     processed_at = Column(DateTime(timezone=True), nullable=True)
 
     employee = relationship("EmployeeProfile", back_populates="leave_requests")
+    leave_type = relationship("LeaveType")

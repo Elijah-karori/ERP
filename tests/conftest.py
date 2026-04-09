@@ -14,6 +14,16 @@ if ROOT_DIR not in sys.path:
 
 from app.main import app
 from app.core.deps import get_current_user
+from app.core.database import Base, engine
+
+
+@pytest.fixture(scope="function", autouse=True)
+def setup_database():
+    """Create tables before running tests and drop after."""
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    yield
+    # Base.metadata.drop_all(bind=engine)
 
 
 @pytest.fixture(scope="session")
@@ -27,7 +37,8 @@ def client():
 def override_auth_dependency():
     """Automatically override authentication for tests."""
     def fake_user():
-        return {"id": 1, "username": "tester", "role": "admin"}
+        from app.models.user import User
+        return User(id=1, email="tester@example.com", full_name="Tester", role="admin")
     app.dependency_overrides[get_current_user] = fake_user
 
 
