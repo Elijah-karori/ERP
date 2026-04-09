@@ -29,10 +29,41 @@ class ComplaintSeverity(str, Enum):
     CRITICAL = "critical"
 
 
+class OrgUnitType(str, Enum):
+    COMPANY = "company"
+    DIVISION = "division"
+    DEPARTMENT = "department"
+    TEAM = "team"
+
+
+# -------------------- ORGANIZATION UNIT --------------------
+class OrganizationUnitBase(BaseModel):
+    name: str
+    unit_type: OrgUnitType
+    parent_id: Optional[int] = None
+    manager_id: Optional[int] = None
+
+
+class OrganizationUnitCreate(OrganizationUnitBase):
+    pass
+
+
+class OrganizationUnitResponse(OrganizationUnitBase):
+    id: int
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+    model_config = {
+        "from_attributes": True
+    }
+
+
 # -------------------- EMPLOYEE PROFILE --------------------
 class EmployeeProfileBase(BaseModel):
     user_id: int
     role_id: Optional[int] = None
+    manager_id: Optional[int] = None
+    organization_unit_id: Optional[int] = None
     employee_code: str
     engagement_type: EngagementType
     department: Optional[str] = None
@@ -257,27 +288,72 @@ class AttendanceRecord(AttendanceRecordBase):
 
 
 # -------------------- LEAVE --------------------
+class LeaveTypeBase(BaseModel):
+    name: str
+    description: Optional[str] = None
+    is_paid: bool = True
+    default_annual_allocation: int = 0
+    carryover_limit: int = 0
+
+
+class LeaveTypeCreate(LeaveTypeBase):
+    pass
+
+
+class LeaveTypeResponse(LeaveTypeBase):
+    id: int
+
+    model_config = {
+        "from_attributes": True
+    }
+
+
+class LeaveAllocationBase(BaseModel):
+    employee_id: int
+    leave_type_id: int
+    year: int
+    total_days: int
+    used_days: int = 0
+    pending_days: int = 0
+
+
+class LeaveAllocationCreate(LeaveAllocationBase):
+    pass
+
+
+class LeaveAllocationResponse(LeaveAllocationBase):
+    id: int
+
+    model_config = {
+        "from_attributes": True
+    }
+
+
 class LeaveRequestBase(BaseModel):
     employee_id: int
-    leave_type: str
+    leave_type_id: int
     start_date: date
     end_date: date
     total_days: int
     reason: str
     status: Optional[str] = "pending"
+    attachment_url: Optional[str] = None
     approved_by: Optional[int] = None
-    approval_notes: Optional[str] = None
 
 
 class LeaveRequestCreate(LeaveRequestBase):
     pass
 
 
-class LeaveRequest(LeaveRequestBase):
+class LeaveRequestResponse(LeaveRequestBase):
     id: int
     requested_at: datetime
     processed_at: Optional[datetime] = None
 
     model_config = {
-        "from_attributes": True  # ✅ v2
+        "from_attributes": True
     }
+
+
+class LeaveRequest(LeaveRequestResponse):
+    pass

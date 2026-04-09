@@ -40,7 +40,13 @@ class User(Base):
     assigned_tasks = relationship("Task", back_populates="technician", foreign_keys="Task.technician_id") #foreign_keys="Task.technician_id"
     created_projects = relationship("Project", back_populates="created_by_user")
     leads_assigned = relationship("Lead", back_populates="assigned_user")
-    employee_profile = relationship("EmployeeProfile", back_populates="user", uselist=False,cascade="all, delete-orphan")
+    employee_profile = relationship(
+        "EmployeeProfile",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+        foreign_keys="EmployeeProfile.user_id"
+    )
 
 # association tables
 # association tables

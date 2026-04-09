@@ -8,16 +8,21 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.models.hr import AttendanceRecord, Complaint, EngagementType, PaymentStatus, ComplaintSeverity
 from app.services.hr_service import HRService
+from app.services.workflow_service import WorkflowService
 from app.schemas.hr import (
     EmployeeProfileCreate, EmployeeProfileResponse,
     RateCardCreate, RateCardResponse,
     PayoutCalculateRequest, PayoutResponse,
     ComplaintCreate, ComplaintResponse,
     AttendanceRecordCreate, AttendanceRecordResponse,
-    PayoutApproveRequest
+    PayoutApproveRequest,
+    OrganizationUnitCreate, OrganizationUnitResponse,
+    LeaveTypeCreate, LeaveTypeResponse,
+    LeaveAllocationCreate, LeaveAllocationResponse,
+    LeaveRequestCreate, LeaveRequestResponse
 )
-from app.models.hr import EmployeeProfile
-    
+from app.models.hr import EmployeeProfile, LeaveRequest
+
 
 router = APIRouter()
 
@@ -47,7 +52,9 @@ def create_employee_profile(
             address=data.address,
             bank_name=data.bank_name,
             bank_account=data.bank_account,
-            certification_level=data.certification_level
+            certification_level=data.certification_level,
+            manager_id=data.manager_id,
+            organization_unit_id=data.organization_unit_id
         )
         return profile
     except ValueError as e:
@@ -61,14 +68,14 @@ def get_employee_profile(
     current_user: User = Depends(get_current_user)
 ):
     """Get employee profile"""
-    
+
     profile = db.query(EmployeeProfile).filter(
         EmployeeProfile.user_id == employee_id
     ).first()
-    
+
     if not profile:
         raise HTTPException(status_code=404, detail="Employee profile not found")
-    
+
     return profile
 
 @router.post("/workflow/{instance_id}/approve")
@@ -119,13 +126,13 @@ def list_employees(
     current_user: User = Depends(get_current_user)
 ):
     """List all employees"""
-   
-    
+
+
     query = db.query(EmployeeProfile).filter(EmployeeProfile.is_active == is_active)
-    
+
     if engagement_type:
         query = query.filter(EmployeeProfile.engagement_type == engagement_type)
-    
+
     return query.offset(skip).limit(limit).all()
 
 
@@ -170,12 +177,12 @@ def get_employee_rate_cards(
 ):
     """Get rate cards for employee"""
     from app.models.hr import RateCard
-    
+
     query = db.query(RateCard).filter(RateCard.employee_id == employee_id)
-    
+
     if active_only:
         query = query.filter(RateCard.is_active == True)
-    
+
     return query.order_by(RateCard.valid_from.desc()).all()
 
 
@@ -248,7 +255,7 @@ def approve_payout(
             payout.notes = data.notes
             db.commit()
             db.refresh(payout)
-        
+
         return payout
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -368,7 +375,7 @@ def get_employee_attendance(
     """Get attendance records for employee"""
     from app.models.hr import AttendanceRecord
     from sqlalchemy import and_
-    
+
     records = db.query(AttendanceRecord).filter(
         and_(
             AttendanceRecord.employee_id == employee_id,
@@ -376,8 +383,91 @@ def get_employee_attendance(
             AttendanceRecord.date <= end_date
         )
     ).order_by(AttendanceRecord.date.desc()).all()
-    
+
     return records
+
+
+# ============================================================================
+# Organization Unit Management
+# ============================================================================
+
+@router.post("/org-units", response_model=OrganizationUnitResponse, status_code=status.HTTP_201_CREATED)
+def create_org_unit(
+    data: OrganizationUnitCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Create organization unit"""
+    return HRService.create_org_unit(db, **data.model_dump())
+
+@router.get("/org-units", response_model=List[OrganizationUnitResponse])
+def list_org_units(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """List all organization units"""
+    return HRService.get_org_units(db)
+
+
+# ============================================================================
+# Leave Management
+# ============================================================================
+
+@router.post("/leave-types", response_model=LeaveTypeResponse, status_code=status.HTTP_201_CREATED)
+def create_leave_type(
+    data: LeaveTypeCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Create leave type"""
+    return HRService.create_leave_type(db, **data.model_dump())
+
+@router.post("/leave-allocations", response_model=LeaveAllocationResponse, status_code=status.HTTP_201_CREATED)
+def allocate_leave(
+    data: LeaveAllocationCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Allocate leave to employee"""
+    return HRService.allocate_leave(
+        db,
+        employee_id=data.employee_id,
+        leave_type_id=data.leave_type_id,
+        year=data.year,
+        total_days=data.total_days
+    )
+
+@router.post("/leave-requests", response_model=LeaveRequestResponse, status_code=status.HTTP_201_CREATED)
+def request_leave(
+    data: LeaveRequestCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Submit a leave request"""
+    try:
+        return HRService.request_leave(
+            db,
+            employee_id=data.employee_id,
+            leave_type_id=data.leave_type_id,
+            start_date=data.start_date,
+            end_date=data.end_date,
+            reason=data.reason,
+            attachment_url=data.attachment_url
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@router.get("/leave-requests", response_model=List[LeaveRequestResponse])
+def list_leave_requests(
+    employee_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """List leave requests"""
+    query = db.query(LeaveRequest)
+    if employee_id:
+        query = query.filter(LeaveRequest.employee_id == employee_id)
+    return query.all()
 
 
 # ============================================================================
@@ -394,7 +484,7 @@ def get_payroll_summary(
     """Get payroll summary for period"""
     from app.models.hr import Payout
     from sqlalchemy import func, and_
-    
+
     summary = db.query(
         func.count(Payout.id).label('total_payouts'),
         func.sum(Payout.gross_amount).label('total_gross'),
@@ -407,7 +497,7 @@ def get_payroll_summary(
             Payout.period_end <= period_end
         )
     ).group_by(Payout.status).all()
-    
+
     return [
         {
             "status": row.status,
@@ -432,15 +522,15 @@ def get_employee_performance_report(
     from app.models.hr import EmployeeProfile, Payout, Complaint, AttendanceRecord
     from app.models.project import Task, TaskStatus
     from sqlalchemy import and_, func
-    
+
     # Get employee profile
     profile = db.query(EmployeeProfile).filter(
         EmployeeProfile.user_id == employee_id
     ).first()
-    
+
     if not profile:
         raise HTTPException(status_code=404, detail="Employee not found")
-    
+
     # Tasks completed
     tasks_completed = db.query(func.count(Task.id)).filter(
         and_(
@@ -450,13 +540,13 @@ def get_employee_performance_report(
             Task.completed_at <= period_end
         )
     ).scalar()
-    
+
     # On-time completion rate
     on_time_rate = HRService._calculate_on_time_rate(db, employee_id, period_start, period_end)
-    
+
     # Attendance rate
     attendance_rate = HRService._calculate_attendance_rate(db, employee_id, period_start, period_end)
-    
+
     # Complaints
     complaints = db.query(Complaint).filter(
         and_(
@@ -465,9 +555,9 @@ def get_employee_performance_report(
             Complaint.reported_at <= period_end
         )
     ).all()
-    
+
     valid_complaints = [c for c in complaints if c.is_valid]
-    
+
     # Payouts
     payouts = db.query(Payout).filter(
         and_(
@@ -476,9 +566,9 @@ def get_employee_performance_report(
             Payout.period_end <= period_end
         )
     ).all()
-    
+
     total_earned = sum(p.net_amount for p in payouts if p.status == PaymentStatus.PAID)
-    
+
     return {
         "employee_id": employee_id,
         "employee_code": profile.employee_code,
